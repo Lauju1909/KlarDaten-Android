@@ -1,0 +1,181 @@
+package de.klardaten.app.domain
+
+import de.klardaten.app.model.ContractConfig
+import de.klardaten.app.model.UsageSnapshot
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+const val BYTES_PER_MB: Long = 1_000_000L
+const val BYTES_PER_GB: Long = 1_000_000_000L
+
+data class BillingPeriod(
+    val startDate: LocalDate,
+    val endDateExclusive: LocalDate,
+    val startMillis: Long,
+    val endMillis: Long,
+    val daysRemaining: Int,
+    val totalDays: Int
+)
+
+enum class WarningLevel {
+    OK,
+    WARNING,
+    CRITICAL,
+    EXCEEDED
+}
+
+data class VolumeSummary(
+    val baseBytes: Long,
+    val rolloverBytes: Long,
+    val bonusBytes: Long,
+    val passesBytes: Long,
+    val totalAvailableBytes: Long,
+    val usedMobileDomesticBytes: Long,
+    val usedRoamingBytes: Long,
+    val usedWifiBytes: Long,
+    val totalUsedMobileBytes: Long,
+    val remainingBytes: Long,
+    val usagePercent: Int,
+    val dailyBudgetBytes: Long,
+    val warningLevel: WarningLevel,
+    val roamingAlertActive: Boolean,
+    val roamingLimitBytes: Long?,
+    val roamingPercent: Int,
+    val isUnlimited: Boolean
+)
+
+object BillingCycleCalculator {
+
+    fun currentPeriod(
+        billingDayOfMonth: Int,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): BillingPeriod {
+        val safeDay = billingDayOfMonth.coerceIn(1, 28)
+        val startDate = if (today.dayOfMonth >= safeDay) {
+            today.withDayOfMonth(safeDay)
+        } else {
+            today.minusMonths(1).withDayOfMonth(safeDay)
+        }
+        val endDateExclusive = startDate.plusMonths(1)
+        val totalDays = ChronoUnit.DAYS.between(startDate, endDateExclusive).toInt().coerceAtLeast(1)
+        val daysRemaining = ChronoUnit.DAYS.between(today, endDateExclusive).toInt().coerceAtLeast(1)
+
+        return BillingPeriod(
+            startDate = startDate,
+            endDateExclusive = endDateExclusive,
+            startMillis = startDate.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            endMillis = endDateExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            daysRemaining = daysRemaining,
+            totalDays = totalDays
+        )
+    }
+
+    fun previousPeriod(
+        billingDayOfMonth: Int,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): BillingPeriod {
+        val current = currentPeriod(billingDayOfMonth, today, zoneId)
+        val prevStart = current.startDate.minusMonths(1)
+        val prevEndExclusive = current.startDate
+        val totalDays = ChronoUnit.DAYS.between(prevStart, prevEndExclusive).toInt().coerceAtLeast(1)
+
+        return BillingPeriod(
+            startDate = prevStart,
+            endDateExclusive = prevEndExclusive,
+            startMillis = prevStart.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            endMillis = prevEndExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            daysRemaining = 0,
+            totalDays = totalDays
+        )
+    }
+
+    fun gbToBytes(gb: Double): Long = (gb.coerceAtLeast(0.0) * BYTES_PER_GB).toLong()
+
+    fun calculateRolloverBytes(
+        config: ContractConfig,
+        previousCycleMobileBytes: Long
+    ): Long {
+        if (!config.rolloverEnabled || config.isUnlimited) return 0L
+        val baseBytes = gbToBytes(config.monthlyBaseGb)
+        val maxRollover = (baseBytes * config.rolloverMaxMultiplier.coerceAtLeast(0.0)).toLong()
+        return if (config.autoCalculateRollover) {
+            val unusedPrevious = max(0L, baseBytes - previousCycleMobileBytes.coerceAtLeast(0L))
+            min(unusedPrevious, maxRollover)
+        } else {
+            min(gbToBytes(config.manualRolloverGb), maxRollover.coerceAtLeast(gbToBytes(config.manualRolloverGb)))
+        }
+    }
+
+    fun summarize(
+        config: ContractConfig,
+        snapshot: UsageSnapshot,
+        period: BillingPeriod
+    ): VolumeSummary {
+        val baseBytes = if (config.isUnlimited) 0L else gbToBytes(config.monthlyBaseGb)
+        val rolloverBytes = calculateRolloverBytes(config, snapshot.previousCycleMobileBytes)
+        val bonusBytes = if (config.isUnlimited) 0L else gbToBytes(config.bonusGb)
+        val passesBytes = if (config.isUnlimited) 0L else config.dataPasses.sumOf { gbToBytes(it.amountGb) }
+        val totalAvailable = baseBytes + rolloverBytes + bonusBytes + passesBytes
+
+        val totalUsedMobile = snapshot.totalMobileBytes.coerceAtLeast(0L)
+        val remaining = if (config.isUnlimited) 0L else max(0L, totalAvailable - totalUsedMobile)
+
+        val usagePercent = if (config.isUnlimited || totalAvailable <= 0L) {
+            0
+        } else {
+            ((totalUsedMobile.toDouble() / totalAvailable.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
+        }
+
+        val dailyBudget = if (config.isUnlimited) {
+            0L
+        } else {
+            remaining / period.daysRemaining.coerceAtLeast(1)
+        }
+
+        val warningLevel = when {
+            config.isUnlimited -> WarningLevel.OK
+            totalAvailable <= 0L -> WarningLevel.OK
+            usagePercent >= 100 -> WarningLevel.EXCEEDED
+            usagePercent >= config.warnAtPercent2 -> WarningLevel.CRITICAL
+            usagePercent >= config.warnAtPercent1 -> WarningLevel.WARNING
+            else -> WarningLevel.OK
+        }
+
+        val roamingLimitBytes = config.roamingLimitGb?.let { gbToBytes(it) }
+        val roamingPercent = if (roamingLimitBytes != null && roamingLimitBytes > 0L) {
+            ((snapshot.roamingBytes.toDouble() / roamingLimitBytes.toDouble()) * 100.0).roundToInt()
+        } else if (!config.isUnlimited && totalAvailable > 0L) {
+            ((snapshot.roamingBytes.toDouble() / totalAvailable.toDouble()) * 100.0).roundToInt()
+        } else {
+            0
+        }
+
+        val roamingAlertActive = config.warnOnRoaming && snapshot.roamingBytes > 0L
+
+        return VolumeSummary(
+            baseBytes = baseBytes,
+            rolloverBytes = rolloverBytes,
+            bonusBytes = bonusBytes,
+            passesBytes = passesBytes,
+            totalAvailableBytes = totalAvailable,
+            usedMobileDomesticBytes = snapshot.mobileDomesticBytes.coerceAtLeast(0L),
+            usedRoamingBytes = snapshot.roamingBytes.coerceAtLeast(0L),
+            usedWifiBytes = snapshot.wifiBytes.coerceAtLeast(0L),
+            totalUsedMobileBytes = totalUsedMobile,
+            remainingBytes = remaining,
+            usagePercent = usagePercent,
+            dailyBudgetBytes = dailyBudget,
+            warningLevel = warningLevel,
+            roamingAlertActive = roamingAlertActive,
+            roamingLimitBytes = roamingLimitBytes,
+            roamingPercent = roamingPercent,
+            isUnlimited = config.isUnlimited
+        )
+    }
+}

@@ -1,0 +1,1 @@
+# ProGuard-Regeln für KlarDaten
