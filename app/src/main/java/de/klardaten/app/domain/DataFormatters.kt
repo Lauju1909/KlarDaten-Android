@@ -17,7 +17,7 @@ object DataFormatters {
         return when {
             safe >= BYTES_PER_GB -> "${oneDecimal.format(safe.toDouble() / BYTES_PER_GB)} GB"
             safe >= BYTES_PER_MB -> "${(safe / BYTES_PER_MB)} MB"
-            safe >= 1_000L -> "${safe / 1_000L} KB"
+            safe >= BYTES_PER_KB -> "${safe / BYTES_PER_KB} KB"
             else -> "$safe B"
         }
     }
@@ -31,7 +31,7 @@ object DataFormatters {
         return when {
             safe >= BYTES_PER_GB -> "${oneDecimal.format(safe.toDouble() / BYTES_PER_GB)} Gigabyte"
             safe >= BYTES_PER_MB -> "${(safe / BYTES_PER_MB)} Megabyte"
-            safe >= 1_000L -> "${safe / 1_000L} Kilobyte"
+            safe >= BYTES_PER_KB -> "${safe / BYTES_PER_KB} Kilobyte"
             else -> "$safe Byte"
         }
     }

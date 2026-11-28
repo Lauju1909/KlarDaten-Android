@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
@@ -21,19 +23,29 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import de.klardaten.app.domain.BYTES_PER_GB
 import de.klardaten.app.domain.DataFormatters
 import de.klardaten.app.domain.WarningLevel
 import de.klardaten.app.ui.KlarDatenUiState
@@ -49,6 +61,8 @@ fun OverviewScreen(
     onRefresh: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onEnableDemoMode: () -> Unit,
+    onCalibrateRemainingGb: (Double) -> Unit,
+    onResetCalibration: () -> Unit,
     onOpenContractTab: () -> Unit,
     onOpenAppsTab: () -> Unit
 ) {
@@ -56,6 +70,7 @@ fun OverviewScreen(
     val contract = state.contract
     val highContrast = state.settings.highContrastMode
     val periodText = DataFormatters.formatPeriodRange(state.period.startDate, state.period.endDateExclusive)
+    var showCalibrateDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -266,6 +281,14 @@ fun OverviewScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (summary.isCalibratedForCurrentCycle) {
+                        Text(
+                            text = "Mit Anbieter-App abgeglichen (gilt für diesen Monat)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -431,6 +454,14 @@ fun OverviewScreen(
                     icon = Icons.Default.Refresh,
                     onClick = onRefresh
                 )
+                if (!summary.isUnlimited) {
+                    LargeActionButton(
+                        text = "Mit Anbieter abgleichen (z. B. MeinVodafone)",
+                        icon = Icons.Default.Tune,
+                        outlined = true,
+                        onClick = { showCalibrateDialog = true }
+                    )
+                }
                 LargeActionButton(
                     text = "Verbrauch pro App ansehen",
                     icon = Icons.Default.Apps,
@@ -448,6 +479,85 @@ fun OverviewScreen(
 
         item { Spacer(modifier = Modifier.height(8.dp)) }
     }
+
+    if (showCalibrateDialog) {
+        CalibrateProviderDialog(
+            currentRemainingGb = summary.remainingBytes.toDouble() / BYTES_PER_GB.toDouble(),
+            totalAvailableGb = summary.totalAvailableBytes.toDouble() / BYTES_PER_GB.toDouble(),
+            isCalibrated = summary.isCalibratedForCurrentCycle,
+            onDismiss = { showCalibrateDialog = false },
+            onConfirm = { remainingGb ->
+                onCalibrateRemainingGb(remainingGb)
+                showCalibrateDialog = false
+            },
+            onReset = {
+                onResetCalibration()
+                showCalibrateDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun CalibrateProviderDialog(
+    currentRemainingGb: Double,
+    totalAvailableGb: Double,
+    isCalibrated: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit,
+    onReset: () -> Unit
+) {
+    var remainingInput by remember {
+        mutableStateOf(DataFormatters.formatGbInput(currentRemainingGb))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mit Anbieter abgleichen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Gib ein, wie viel GB laut deiner Anbieter-App (z. B. MeinVodafone) noch übrig sind. KlarDaten übernimmt diesen Stand für diesen Monat und zählt ab da genau weiter.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = remainingInput,
+                    onValueChange = { remainingInput = it },
+                    label = { Text("Noch übriges Volumen (in GB)") },
+                    placeholder = { Text("z. B. 11,7") },
+                    supportingText = {
+                        Text("Maximal ${DataFormatters.formatGbNumber(totalAvailableGb)}")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isCalibrated) {
+                    TextButton(onClick = onReset) {
+                        Text("Abgleich für diesen Monat zurücksetzen")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val value = DataFormatters.parseGermanDouble(remainingInput)
+                    if (value != null) {
+                        onConfirm(value)
+                    }
+                }
+            ) {
+                Text("Übernehmen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        }
+    )
 }
 
 @Composable

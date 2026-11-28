@@ -177,6 +177,8 @@ private fun KlarDatenAppShell(
                         viewModel.updateSettings { it.copy(demoMode = true) }
                         viewModel.setStatusMessage("Demo-Modus mit Beispieldaten eingeschaltet.")
                     },
+                    onCalibrateRemainingGb = viewModel::calibrateRemainingGb,
+                    onResetCalibration = viewModel::resetCalibration,
                     onOpenContractTab = { currentTab = AppDestination.CONTRACT },
                     onOpenAppsTab = { currentTab = AppDestination.APPS }
                 )

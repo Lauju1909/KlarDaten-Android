@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.klardaten.app.model.AppSettings
@@ -35,6 +36,8 @@ class ContractRepository(private val context: Context) {
         val DATA_PASSES = stringPreferencesKey("contract_data_passes")
         val BILLING_DAY = intPreferencesKey("contract_billing_day")
         val TRACKING_START_DATE = stringPreferencesKey("contract_tracking_start_date")
+        val CALIBRATION_OFFSET_BYTES = longPreferencesKey("contract_calibration_offset_bytes")
+        val CALIBRATION_CYCLE_START = stringPreferencesKey("contract_calibration_cycle_start")
         val ROAMING_INCLUDED = booleanPreferencesKey("contract_roaming_included")
         val ROAMING_LIMIT_GB = doublePreferencesKey("contract_roaming_limit_gb")
         val HAS_ROAMING_LIMIT = booleanPreferencesKey("contract_has_roaming_limit")
@@ -73,6 +76,8 @@ class ContractRepository(private val context: Context) {
             dataPasses = decodePasses(prefs[Keys.DATA_PASSES]),
             billingDayOfMonth = (prefs[Keys.BILLING_DAY] ?: 1).coerceIn(1, 28),
             trackingStartDateIso = prefs[Keys.TRACKING_START_DATE] ?: "",
+            calibrationOffsetBytes = prefs[Keys.CALIBRATION_OFFSET_BYTES] ?: 0L,
+            calibrationCycleStartIso = prefs[Keys.CALIBRATION_CYCLE_START] ?: "",
             roamingIncluded = prefs[Keys.ROAMING_INCLUDED] ?: true,
             roamingLimitGb = roamingLimit,
             warnAtPercent1 = (prefs[Keys.WARN_PERCENT_1] ?: 80).coerceIn(10, 99),
@@ -115,6 +120,8 @@ class ContractRepository(private val context: Context) {
             if (config.trackingStartDateIso.isNotBlank()) {
                 prefs[Keys.TRACKING_START_DATE] = config.trackingStartDateIso
             }
+            prefs[Keys.CALIBRATION_OFFSET_BYTES] = config.calibrationOffsetBytes
+            prefs[Keys.CALIBRATION_CYCLE_START] = config.calibrationCycleStartIso
             prefs[Keys.ROAMING_INCLUDED] = config.roamingIncluded
             if (config.roamingLimitGb != null) {
                 prefs[Keys.HAS_ROAMING_LIMIT] = true

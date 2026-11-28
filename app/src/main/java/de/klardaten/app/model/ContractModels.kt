@@ -287,6 +287,8 @@ data class ContractConfig(
     val dataPasses: List<DataPass> = emptyList(),
     val billingDayOfMonth: Int = 1,
     val trackingStartDateIso: String = "",
+    val calibrationOffsetBytes: Long = 0L,
+    val calibrationCycleStartIso: String = "",
     val roamingIncluded: Boolean = true,
     val roamingLimitGb: Double? = null,
     val warnAtPercent1: Int = 80,

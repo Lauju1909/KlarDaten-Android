@@ -114,6 +114,40 @@ class BillingCycleCalculatorTest {
     }
 
     @Test
+    fun `binary 1024-based gigabyte constant matches provider calculation`() {
+        assertEquals(1_073_741_824L, BYTES_PER_GB)
+        assertEquals(1_048_576L, BYTES_PER_MB)
+    }
+
+    @Test
+    fun `provider calibration adjusts remaining bytes for current cycle and resets next cycle`() {
+        val periodNov = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 20), ZoneOffset.UTC)
+        val periodDec = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 12, 5), ZoneOffset.UTC)
+
+        // Android misst 13,7 GB verbraucht (11,3 GB übrig), MeinVodafone sagt 11,7 GB übrig -> Offset -0,4 GB
+        val offsetBytes = -(0.4 * BYTES_PER_GB).toLong()
+        val config = ContractConfig(
+            monthlyBaseGb = 25.0,
+            rolloverEnabled = false,
+            calibrationOffsetBytes = offsetBytes,
+            calibrationCycleStartIso = periodNov.startDate.toString()
+        )
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = (13.7 * BYTES_PER_GB).toLong(),
+            hasUsagePermission = true
+        )
+
+        val novSummary = BillingCycleCalculator.summarize(config, snapshot, periodNov)
+        assertTrue(novSummary.isCalibratedForCurrentCycle)
+        assertEquals("11,7 GB", DataFormatters.formatBytesShort(novSummary.remainingBytes))
+
+        // Im nächsten Monat (Dezember) gilt der November-Abgleich automatisch nicht mehr!
+        val decSummary = BillingCycleCalculator.summarize(config, snapshot, periodDec)
+        assertEquals(false, decSummary.isCalibratedForCurrentCycle)
+        assertEquals("11,3 GB", DataFormatters.formatBytesShort(decSummary.remainingBytes))
+    }
+
+    @Test
     fun `all providers have at least one preset`() {
         Provider.entries.forEach { provider ->
             assertTrue(TariffCatalog.forProvider(provider).isNotEmpty())

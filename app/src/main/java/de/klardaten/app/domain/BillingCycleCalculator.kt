@@ -9,8 +9,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-const val BYTES_PER_MB: Long = 1_000_000L
-const val BYTES_PER_GB: Long = 1_000_000_000L
+const val BYTES_PER_KB: Long = 1_024L
+const val BYTES_PER_MB: Long = 1_024L * 1_024L
+const val BYTES_PER_GB: Long = 1_024L * 1_024L * 1_024L
 
 data class BillingPeriod(
     val startDate: LocalDate,
@@ -46,7 +47,8 @@ data class VolumeSummary(
     val roamingAlertActive: Boolean,
     val roamingLimitBytes: Long?,
     val roamingPercent: Int,
-    val isUnlimited: Boolean
+    val isUnlimited: Boolean,
+    val isCalibratedForCurrentCycle: Boolean = false
 )
 
 object BillingCycleCalculator {
@@ -154,7 +156,10 @@ object BillingCycleCalculator {
         val passesBytes = if (config.isUnlimited) 0L else config.dataPasses.sumOf { gbToBytes(it.amountGb) }
         val totalAvailable = baseBytes + rolloverBytes + bonusBytes + passesBytes
 
-        val totalUsedMobile = snapshot.totalMobileBytes.coerceAtLeast(0L)
+        val isCalibrated = config.calibrationCycleStartIso == period.startDate.toString() &&
+            config.calibrationOffsetBytes != 0L
+        val effectiveOffset = if (isCalibrated) config.calibrationOffsetBytes else 0L
+        val totalUsedMobile = (snapshot.totalMobileBytes.coerceAtLeast(0L) + effectiveOffset).coerceAtLeast(0L)
         val remaining = if (config.isUnlimited) 0L else max(0L, totalAvailable - totalUsedMobile)
 
         val usagePercent = if (config.isUnlimited || totalAvailable <= 0L) {
@@ -207,7 +212,8 @@ object BillingCycleCalculator {
             roamingAlertActive = roamingAlertActive,
             roamingLimitBytes = roamingLimitBytes,
             roamingPercent = roamingPercent,
-            isUnlimited = config.isUnlimited
+            isUnlimited = config.isUnlimited,
+            isCalibratedForCurrentCycle = isCalibrated
         )
     }
 }

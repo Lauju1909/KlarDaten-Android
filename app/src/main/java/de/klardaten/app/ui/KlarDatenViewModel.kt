@@ -127,6 +127,37 @@ class KlarDatenViewModel(application: Application) : AndroidViewModel(applicatio
         setStatusMessage("Datenpass entfernt.")
     }
 
+    fun calibrateRemainingGb(remainingGbFromProvider: Double) {
+        val state = _uiState.value
+        val totalAvailable = state.summary.totalAvailableBytes
+        if (state.contract.isUnlimited || totalAvailable <= 0L) return
+
+        val desiredRemaining = BillingCycleCalculator.gbToBytes(remainingGbFromProvider)
+            .coerceIn(0L, totalAvailable)
+        val desiredUsed = totalAvailable - desiredRemaining
+        val rawUsed = state.snapshot.totalMobileBytes.coerceAtLeast(0L)
+        val offsetBytes = desiredUsed - rawUsed
+        val cycleKey = state.period.startDate.toString()
+
+        updateContract {
+            it.copy(
+                calibrationOffsetBytes = offsetBytes,
+                calibrationCycleStartIso = cycleKey
+            )
+        }
+        setStatusMessage("Stand mit Anbieter abgeglichen.")
+    }
+
+    fun resetCalibration() {
+        updateContract {
+            it.copy(
+                calibrationOffsetBytes = 0L,
+                calibrationCycleStartIso = ""
+            )
+        }
+        setStatusMessage("Anbieter-Abgleich zurückgesetzt.")
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val updated = transform(_uiState.value.settings)
         viewModelScope.launch {
