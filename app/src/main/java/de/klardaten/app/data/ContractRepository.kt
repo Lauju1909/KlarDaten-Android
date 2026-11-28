@@ -34,6 +34,7 @@ class ContractRepository(private val context: Context) {
         val BONUS_LABEL = stringPreferencesKey("contract_bonus_label")
         val DATA_PASSES = stringPreferencesKey("contract_data_passes")
         val BILLING_DAY = intPreferencesKey("contract_billing_day")
+        val TRACKING_START_DATE = stringPreferencesKey("contract_tracking_start_date")
         val ROAMING_INCLUDED = booleanPreferencesKey("contract_roaming_included")
         val ROAMING_LIMIT_GB = doublePreferencesKey("contract_roaming_limit_gb")
         val HAS_ROAMING_LIMIT = booleanPreferencesKey("contract_has_roaming_limit")
@@ -71,6 +72,7 @@ class ContractRepository(private val context: Context) {
             bonusLabel = prefs[Keys.BONUS_LABEL] ?: provider.defaultBonusLabel,
             dataPasses = decodePasses(prefs[Keys.DATA_PASSES]),
             billingDayOfMonth = (prefs[Keys.BILLING_DAY] ?: 1).coerceIn(1, 28),
+            trackingStartDateIso = prefs[Keys.TRACKING_START_DATE] ?: "",
             roamingIncluded = prefs[Keys.ROAMING_INCLUDED] ?: true,
             roamingLimitGb = roamingLimit,
             warnAtPercent1 = (prefs[Keys.WARN_PERCENT_1] ?: 80).coerceIn(10, 99),
@@ -88,6 +90,14 @@ class ContractRepository(private val context: Context) {
         )
     }
 
+    suspend fun ensureTrackingStartDate(todayIso: String) {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.TRACKING_START_DATE].isNullOrBlank()) {
+                prefs[Keys.TRACKING_START_DATE] = todayIso
+            }
+        }
+    }
+
     suspend fun saveContract(config: ContractConfig) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PROVIDER] = config.provider.name
@@ -102,6 +112,9 @@ class ContractRepository(private val context: Context) {
             prefs[Keys.BONUS_LABEL] = config.bonusLabel
             prefs[Keys.DATA_PASSES] = encodePasses(config.dataPasses)
             prefs[Keys.BILLING_DAY] = config.billingDayOfMonth.coerceIn(1, 28)
+            if (config.trackingStartDateIso.isNotBlank()) {
+                prefs[Keys.TRACKING_START_DATE] = config.trackingStartDateIso
+            }
             prefs[Keys.ROAMING_INCLUDED] = config.roamingIncluded
             if (config.roamingLimitGb != null) {
                 prefs[Keys.HAS_ROAMING_LIMIT] = true

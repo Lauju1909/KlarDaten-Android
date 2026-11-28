@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.UUID
 
 data class KlarDatenUiState(
@@ -47,6 +48,7 @@ class KlarDatenViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
+            repository.ensureTrackingStartDate(LocalDate.now().toString())
             combine(
                 repository.contractFlow,
                 repository.settingsFlow

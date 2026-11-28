@@ -31,6 +31,7 @@ enum class WarningLevel {
 data class VolumeSummary(
     val baseBytes: Long,
     val rolloverBytes: Long,
+    val rolloverPendingFirstMonth: Boolean,
     val bonusBytes: Long,
     val passesBytes: Long,
     val totalAvailableBytes: Long,
@@ -97,16 +98,36 @@ object BillingCycleCalculator {
 
     fun gbToBytes(gb: Double): Long = (gb.coerceAtLeast(0.0) * BYTES_PER_GB).toLong()
 
+    /**
+     * Prüft, ob die automatische Daten-Mitnahme sich noch im allerersten Monat befindet.
+     * Solange der Starttag der Messung im aktuellen Abrechnungszeitraum liegt (oder noch nicht gesetzt ist),
+     * startet die Übernahme vom Vormonat strikt bei 0 GB – erst ab dem nächsten Monat wird gezählt.
+     */
+    fun isFirstTrackedCycle(config: ContractConfig, currentPeriod: BillingPeriod): Boolean {
+        val startDate = runCatching {
+            if (config.trackingStartDateIso.isBlank()) null
+            else LocalDate.parse(config.trackingStartDateIso)
+        }.getOrNull() ?: return true
+
+        return !startDate.isBefore(currentPeriod.startDate)
+    }
+
     fun calculateRolloverBytes(
         config: ContractConfig,
-        previousCycleMobileBytes: Long
+        previousCycleMobileBytes: Long,
+        currentPeriod: BillingPeriod,
+        hasRealData: Boolean = true
     ): Long {
         if (!config.rolloverEnabled || config.isUnlimited) return 0L
         val baseBytes = gbToBytes(config.monthlyBaseGb)
         val maxRollover = (baseBytes * config.rolloverMaxMultiplier.coerceAtLeast(0.0)).toLong()
         return if (config.autoCalculateRollover) {
-            val unusedPrevious = max(0L, baseBytes - previousCycleMobileBytes.coerceAtLeast(0L))
-            min(unusedPrevious, maxRollover)
+            if (!hasRealData || isFirstTrackedCycle(config, currentPeriod)) {
+                0L
+            } else {
+                val unusedPrevious = max(0L, baseBytes - previousCycleMobileBytes.coerceAtLeast(0L))
+                min(unusedPrevious, maxRollover)
+            }
         } else {
             min(gbToBytes(config.manualRolloverGb), maxRollover.coerceAtLeast(gbToBytes(config.manualRolloverGb)))
         }
@@ -118,7 +139,17 @@ object BillingCycleCalculator {
         period: BillingPeriod
     ): VolumeSummary {
         val baseBytes = if (config.isUnlimited) 0L else gbToBytes(config.monthlyBaseGb)
-        val rolloverBytes = calculateRolloverBytes(config, snapshot.previousCycleMobileBytes)
+        val hasRealData = snapshot.hasUsagePermission || snapshot.isDemoData
+        val rolloverPendingFirstMonth = config.rolloverEnabled &&
+            !config.isUnlimited &&
+            config.autoCalculateRollover &&
+            isFirstTrackedCycle(config, period)
+        val rolloverBytes = calculateRolloverBytes(
+            config = config,
+            previousCycleMobileBytes = snapshot.previousCycleMobileBytes,
+            currentPeriod = period,
+            hasRealData = hasRealData
+        )
         val bonusBytes = if (config.isUnlimited) 0L else gbToBytes(config.bonusGb)
         val passesBytes = if (config.isUnlimited) 0L else config.dataPasses.sumOf { gbToBytes(it.amountGb) }
         val totalAvailable = baseBytes + rolloverBytes + bonusBytes + passesBytes
@@ -161,6 +192,7 @@ object BillingCycleCalculator {
         return VolumeSummary(
             baseBytes = baseBytes,
             rolloverBytes = rolloverBytes,
+            rolloverPendingFirstMonth = rolloverPendingFirstMonth,
             bonusBytes = bonusBytes,
             passesBytes = passesBytes,
             totalAvailableBytes = totalAvailable,

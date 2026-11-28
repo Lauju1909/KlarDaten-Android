@@ -293,7 +293,11 @@ fun ContractScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "Aktuell berechnet: +${DataFormatters.formatBytesShort(state.summary.rolloverBytes)} aus dem Vormonat",
+                                    text = if (state.summary.rolloverPendingFirstMonth) {
+                                        "Aktuell 0 GB (erster Monat). Ab dem nächsten Abrechnungsmonat wird dein ungenutztes Volumen automatisch mitgenommen."
+                                    } else {
+                                        "Aktuell berechnet: +${DataFormatters.formatBytesShort(state.summary.rolloverBytes)} aus dem Vormonat"
+                                    },
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.secondary

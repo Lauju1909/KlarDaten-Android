@@ -41,9 +41,34 @@ class BillingCycleCalculatorTest {
     }
 
     @Test
-    fun `vodafone gigaDepot rollover adds unused previous month volume plus bonus and passes`() {
+    fun `first month starts rollover strictly at zero even if previous cycle usage is zero`() {
         val vodafoneS = TariffCatalog.presets.first { it.id == "vf_gigamobil_s" }
+        // Nutzer startet mitten im November (z. B. 15.11.) -> erster Abrechnungsmonat
         val config = ContractConfig().applyPreset(vodafoneS).copy(
+            trackingStartDateIso = "2026-11-15"
+        )
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = 3 * BYTES_PER_GB,
+            roamingBytes = 0L,
+            wifiBytes = 5 * BYTES_PER_GB,
+            previousCycleMobileBytes = 0L,
+            hasUsagePermission = true
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 20), ZoneOffset.UTC)
+        val summary = BillingCycleCalculator.summarize(config, snapshot, period)
+
+        assertEquals(0L, summary.rolloverBytes)
+        assertTrue(summary.rolloverPendingFirstMonth)
+        assertEquals(25 * BYTES_PER_GB, summary.totalAvailableBytes)
+        assertEquals(22 * BYTES_PER_GB, summary.remainingBytes)
+    }
+
+    @Test
+    fun `vodafone gigaDepot rollover counts accurately starting in the next month`() {
+        val vodafoneS = TariffCatalog.presets.first { it.id == "vf_gigamobil_s" }
+        // Start war im Vormonat (Oktober) -> im November zählt die Übernahme richtig
+        val config = ContractConfig().applyPreset(vodafoneS).copy(
+            trackingStartDateIso = "2026-10-15",
             bonusGb = 5.0,
             dataPasses = listOf(DataPass(id = "p1", name = "SpeedOn", amountGb = 2.0))
         )
@@ -60,6 +85,7 @@ class BillingCycleCalculatorTest {
 
         assertEquals(25 * BYTES_PER_GB, summary.baseBytes)
         assertEquals(5 * BYTES_PER_GB, summary.rolloverBytes)
+        assertEquals(false, summary.rolloverPendingFirstMonth)
         assertEquals(5 * BYTES_PER_GB, summary.bonusBytes)
         assertEquals(2 * BYTES_PER_GB, summary.passesBytes)
         assertEquals(37 * BYTES_PER_GB, summary.totalAvailableBytes)

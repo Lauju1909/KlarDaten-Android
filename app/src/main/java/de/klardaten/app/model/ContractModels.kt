@@ -286,6 +286,7 @@ data class ContractConfig(
     val bonusLabel: String = "GigaKombi / App-Bonus",
     val dataPasses: List<DataPass> = emptyList(),
     val billingDayOfMonth: Int = 1,
+    val trackingStartDateIso: String = "",
     val roamingIncluded: Boolean = true,
     val roamingLimitGb: Double? = null,
     val warnAtPercent1: Int = 80,

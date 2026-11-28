@@ -289,6 +289,13 @@ fun OverviewScreen(
                                 bytes = summary.rolloverBytes,
                                 prefix = "+ "
                             )
+                            if (summary.rolloverPendingFirstMonth) {
+                                Text(
+                                    text = "Startet im ersten Monat bei 0 GB – ab dem nächsten Abrechnungsmonat wird dein Restvolumen automatisch übernommen.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         if (summary.bonusBytes > 0L) {
                             VolumeBreakdownRow(
