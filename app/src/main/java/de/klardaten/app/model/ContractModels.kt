@@ -293,7 +293,8 @@ data class ContractConfig(
     val roamingLimitGb: Double? = null,
     val warnAtPercent1: Int = 80,
     val warnAtPercent2: Int = 95,
-    val warnOnRoaming: Boolean = true
+    val warnOnRoaming: Boolean = true,
+    val isContractConfigured: Boolean = false
 ) {
     fun applyPreset(preset: TariffPreset): ContractConfig = copy(
         provider = preset.provider,
@@ -305,7 +306,8 @@ data class ContractConfig(
         bonusGb = preset.defaultBonusGb,
         bonusLabel = preset.defaultBonusLabel,
         roamingIncluded = preset.roamingIncluded,
-        roamingLimitGb = preset.roamingLimitGb
+        roamingLimitGb = preset.roamingLimitGb,
+        isContractConfigured = true
     )
 }
 

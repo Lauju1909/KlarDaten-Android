@@ -36,8 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -249,9 +252,10 @@ private fun FilterChoiceButton(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 56.dp)
-            .semantics {
+            .clearAndSetSemantics {
+                role = Role.Button
                 selected = isSelected
-                contentDescription = "${filter.spokenLabel}, ${if (isSelected) "ausgewählt" else "nicht ausgewählt"}"
+                contentDescription = filter.spokenLabel
             },
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -299,7 +303,7 @@ private fun AppUsageRowCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
+                .clearAndSetSemantics {
                     contentDescription = spokenText
                 },
             verticalArrangement = Arrangement.spacedBy(10.dp)

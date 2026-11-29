@@ -1,22 +1,24 @@
 package de.klardaten.app.domain
 
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object DataFormatters {
-    private val germanSymbols = DecimalFormatSymbols(Locale.GERMANY)
-    private val oneDecimal = DecimalFormat("0.0", germanSymbols)
-    private val twoDecimals = DecimalFormat("0.00", germanSymbols)
-    private val shortDateFormatter = DateTimeFormatter.ofPattern("d. MMM", Locale.GERMANY)
+    private val shortDateFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("d. MMM", Locale.GERMANY)
+
+    private fun formatOneDecimal(value: Double): String =
+        String.format(Locale.GERMANY, "%.1f", value)
+
+    private fun formatTwoDecimals(value: Double): String =
+        String.format(Locale.GERMANY, "%.2f", value)
 
     fun formatBytesShort(bytes: Long): String {
         val safe = bytes.coerceAtLeast(0L)
         return when {
-            safe >= BYTES_PER_GB -> "${oneDecimal.format(safe.toDouble() / BYTES_PER_GB)} GB"
-            safe >= BYTES_PER_MB -> "${(safe / BYTES_PER_MB)} MB"
+            safe >= BYTES_PER_GB -> "${formatOneDecimal(safe.toDouble() / BYTES_PER_GB)} GB"
+            safe >= BYTES_PER_MB -> "${safe / BYTES_PER_MB} MB"
             safe >= BYTES_PER_KB -> "${safe / BYTES_PER_KB} KB"
             else -> "$safe B"
         }
@@ -29,23 +31,25 @@ object DataFormatters {
     fun formatBytesSpoken(bytes: Long): String {
         val safe = bytes.coerceAtLeast(0L)
         return when {
-            safe >= BYTES_PER_GB -> "${oneDecimal.format(safe.toDouble() / BYTES_PER_GB)} Gigabyte"
-            safe >= BYTES_PER_MB -> "${(safe / BYTES_PER_MB)} Megabyte"
+            safe >= BYTES_PER_GB -> "${formatOneDecimal(safe.toDouble() / BYTES_PER_GB)} Gigabyte"
+            safe >= BYTES_PER_MB -> "${safe / BYTES_PER_MB} Megabyte"
             safe >= BYTES_PER_KB -> "${safe / BYTES_PER_KB} Kilobyte"
             else -> "$safe Byte"
         }
     }
 
     fun formatGbNumber(gb: Double): String {
-        val rounded = if (gb % 1.0 == 0.0) gb.toInt().toString() else oneDecimal.format(gb)
+        val safe = if (gb.isFinite()) gb.coerceAtLeast(0.0) else 0.0
+        val rounded = if (safe % 1.0 == 0.0) safe.toLong().toString() else formatOneDecimal(safe)
         return "$rounded GB"
     }
 
     fun formatGbInput(gb: Double): String {
-        return if (gb % 1.0 == 0.0) {
-            gb.toInt().toString()
+        val safe = if (gb.isFinite()) gb.coerceAtLeast(0.0) else 0.0
+        return if (safe % 1.0 == 0.0) {
+            safe.toLong().toString()
         } else {
-            twoDecimals.format(gb).trimEnd('0').trimEnd(',')
+            formatTwoDecimals(safe).trimEnd('0').trimEnd(',')
         }
     }
 
@@ -57,5 +61,10 @@ object DataFormatters {
     fun formatPeriodRange(startDate: LocalDate, endDateExclusive: LocalDate): String {
         val endInclusive = endDateExclusive.minusDays(1)
         return "${startDate.format(shortDateFormatter)} – ${endInclusive.format(shortDateFormatter)}"
+    }
+
+    fun formatDaysRemaining(days: Int): String {
+        val safe = days.coerceAtLeast(1)
+        return if (safe == 1) "1 Tag" else "$safe Tage"
     }
 }

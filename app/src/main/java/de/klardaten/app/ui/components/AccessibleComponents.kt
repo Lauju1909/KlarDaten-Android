@@ -131,7 +131,7 @@ fun AlertBanner(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 liveRegion = LiveRegionMode.Polite
                 contentDescription = "$title. $message"
             },
@@ -279,7 +279,13 @@ fun AccessibleStepperRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,

@@ -4,7 +4,6 @@ import android.app.AppOpsManager
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
@@ -18,8 +17,9 @@ import kotlinx.coroutines.withContext
 
 class DataUsageReader(private val context: Context) {
 
+    @Suppress("DEPRECATION")
     fun hasUsageAccessPermission(): Boolean {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             appOps.unsafeCheckOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
@@ -27,7 +27,6 @@ class DataUsageReader(private val context: Context) {
                 context.packageName
             )
         } else {
-            @Suppress("DEPRECATION")
             appOps.checkOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
                 Process.myUid(),
@@ -37,6 +36,7 @@ class DataUsageReader(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
+    @Suppress("DEPRECATION")
     suspend fun readUsage(
         currentPeriod: BillingPeriod,
         previousPeriod: BillingPeriod,
@@ -55,10 +55,15 @@ class DataUsageReader(private val context: Context) {
         }
 
         val statsManager =
-            context.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+            context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return@withContext UsageSnapshot(
+                    hasUsagePermission = true,
+                    isDemoData = false,
+                    lastUpdatedMillis = System.currentTimeMillis()
+                )
 
         val now = System.currentTimeMillis()
-        val queryEnd = minOf(currentPeriod.endMillis, now)
+        val queryEnd = maxOf(currentPeriod.startMillis, minOf(currentPeriod.endMillis, now))
 
         val mobileDomesticMap = mutableMapOf<Int, Long>()
         val roamingMap = mutableMapOf<Int, Long>()
@@ -70,47 +75,71 @@ class DataUsageReader(private val context: Context) {
 
         // 1. Mobile Daten (Inland + Roaming pro App)
         runCatching {
-            val mobileStats = statsManager.querySummary(
+            statsManager.querySummary(
                 ConnectivityManager.TYPE_MOBILE,
                 null,
                 currentPeriod.startMillis,
                 queryEnd
-            )
-            val bucket = NetworkStats.Bucket()
-            while (mobileStats.hasNextBucket()) {
-                mobileStats.getNextBucket(bucket)
-                val bytes = (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
-                if (bytes == 0L) continue
-                val uid = bucket.uid
-                if (bucket.roaming == NetworkStats.Bucket.ROAMING_YES) {
-                    roamingMap[uid] = (roamingMap[uid] ?: 0L) + bytes
-                    totalRoaming += bytes
-                } else {
-                    mobileDomesticMap[uid] = (mobileDomesticMap[uid] ?: 0L) + bytes
-                    totalMobileDomestic += bytes
+            ).use { mobileStats ->
+                val bucket = NetworkStats.Bucket()
+                while (mobileStats.hasNextBucket()) {
+                    mobileStats.getNextBucket(bucket)
+                    // Getaggte Sub-Buckets und UID_ALL-Summen-Buckets überspringen,
+                    // damit auf Android 12+ kein Traffic doppelt gezählt wird.
+                    if (bucket.tag != NetworkStats.Bucket.TAG_NONE) continue
+                    if (bucket.uid == NetworkStats.Bucket.UID_ALL) continue
+                    val bytes = bucket.rxBytes.coerceAtLeast(0L) + bucket.txBytes.coerceAtLeast(0L)
+                    if (bytes == 0L) continue
+                    val uid = bucket.uid
+                    if (bucket.roaming == NetworkStats.Bucket.ROAMING_YES) {
+                        roamingMap[uid] = (roamingMap[uid] ?: 0L) + bytes
+                        totalRoaming += bytes
+                    } else {
+                        mobileDomesticMap[uid] = (mobileDomesticMap[uid] ?: 0L) + bytes
+                        totalMobileDomestic += bytes
+                    }
                 }
             }
-            mobileStats.close()
+        }
+
+        // Fallback: Falls querySummary auf einzelnen Geräten keine UID-Buckets liefert,
+        // Geräte-Gesamtsumme für den aktuellen Zeitraum abfragen.
+        if (totalMobileDomestic == 0L && totalRoaming == 0L) {
+            runCatching {
+                val deviceBucket = statsManager.querySummaryForDevice(
+                    ConnectivityManager.TYPE_MOBILE,
+                    null,
+                    currentPeriod.startMillis,
+                    queryEnd
+                )
+                val deviceBytes =
+                    deviceBucket.rxBytes.coerceAtLeast(0L) + deviceBucket.txBytes.coerceAtLeast(0L)
+                if (deviceBytes > 0L) {
+                    totalMobileDomestic = deviceBytes
+                }
+            }
         }
 
         // 2. WLAN-Daten pro App
         runCatching {
-            val wifiStats = statsManager.querySummary(
+            statsManager.querySummary(
                 ConnectivityManager.TYPE_WIFI,
                 null,
                 currentPeriod.startMillis,
                 queryEnd
-            )
-            val bucket = NetworkStats.Bucket()
-            while (wifiStats.hasNextBucket()) {
-                wifiStats.getNextBucket(bucket)
-                val bytes = (bucket.rxBytes + bucket.txBytes).coerceAtLeast(0L)
-                if (bytes == 0L) continue
-                val uid = bucket.uid
-                wifiMap[uid] = (wifiMap[uid] ?: 0L) + bytes
-                totalWifi += bytes
+            ).use { wifiStats ->
+                val bucket = NetworkStats.Bucket()
+                while (wifiStats.hasNextBucket()) {
+                    wifiStats.getNextBucket(bucket)
+                    if (bucket.tag != NetworkStats.Bucket.TAG_NONE) continue
+                    if (bucket.uid == NetworkStats.Bucket.UID_ALL) continue
+                    val bytes = bucket.rxBytes.coerceAtLeast(0L) + bucket.txBytes.coerceAtLeast(0L)
+                    if (bytes == 0L) continue
+                    val uid = bucket.uid
+                    wifiMap[uid] = (wifiMap[uid] ?: 0L) + bytes
+                    totalWifi += bytes
+                }
             }
-            wifiStats.close()
         }
 
         // 3. Vormonat (für automatische Daten-Mitnahme / GigaDepot)
@@ -122,7 +151,8 @@ class DataUsageReader(private val context: Context) {
                 previousPeriod.startMillis,
                 previousPeriod.endMillis
             )
-            previousCycleMobile = (prevBucket.rxBytes + prevBucket.txBytes).coerceAtLeast(0L)
+            previousCycleMobile =
+                prevBucket.rxBytes.coerceAtLeast(0L) + prevBucket.txBytes.coerceAtLeast(0L)
         }
 
         val allUids = (mobileDomesticMap.keys + roamingMap.keys + wifiMap.keys).toSet()

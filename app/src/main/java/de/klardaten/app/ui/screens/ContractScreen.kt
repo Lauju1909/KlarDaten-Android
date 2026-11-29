@@ -36,9 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -74,12 +76,33 @@ fun ContractScreen(
     }
     var showAddPassDialog by remember { mutableStateOf(false) }
 
-    // Synchronisiere Textfelder, wenn ein neuer Tarif gewählt wird
-    LaunchedEffect(contract.provider, contract.tariffName, contract.monthlyBaseGb, contract.bonusGb) {
+    // Synchronisiere Textfelder nur bei Tarifwechsel oder externem Laden (nicht während des Tippens)
+    LaunchedEffect(contract.provider, contract.tariffName) {
         baseGbInput = DataFormatters.formatGbInput(contract.monthlyBaseGb)
         bonusGbInput = DataFormatters.formatGbInput(contract.bonusGb)
         bonusLabelInput = contract.bonusLabel
         roamingLimitInput = contract.roamingLimitGb?.let { DataFormatters.formatGbInput(it) } ?: ""
+    }
+    LaunchedEffect(contract.monthlyBaseGb) {
+        if (DataFormatters.parseGermanDouble(baseGbInput) != contract.monthlyBaseGb) {
+            baseGbInput = DataFormatters.formatGbInput(contract.monthlyBaseGb)
+        }
+    }
+    LaunchedEffect(contract.bonusGb) {
+        if (DataFormatters.parseGermanDouble(bonusGbInput) != contract.bonusGb) {
+            bonusGbInput = DataFormatters.formatGbInput(contract.bonusGb)
+        }
+    }
+    LaunchedEffect(contract.manualRolloverGb) {
+        if (DataFormatters.parseGermanDouble(manualRolloverInput) != contract.manualRolloverGb) {
+            manualRolloverInput = DataFormatters.formatGbInput(contract.manualRolloverGb)
+        }
+    }
+    LaunchedEffect(contract.roamingLimitGb) {
+        val currentParsed = if (roamingLimitInput.isBlank()) null else DataFormatters.parseGermanDouble(roamingLimitInput)
+        if (currentParsed != contract.roamingLimitGb) {
+            roamingLimitInput = contract.roamingLimitGb?.let { DataFormatters.formatGbInput(it) } ?: ""
+        }
     }
 
     LazyColumn(
@@ -116,9 +139,10 @@ fun ContractScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 56.dp)
-                                    .semantics {
+                                    .clearAndSetSemantics {
+                                        role = Role.Button
                                         selected = isSelected
-                                        contentDescription = "${provider.displayName}, ${if (isSelected) "ausgewählt" else "nicht ausgewählt"}"
+                                        contentDescription = provider.displayName
                                     },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -153,9 +177,10 @@ fun ContractScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 64.dp)
-                            .semantics {
+                            .clearAndSetSemantics {
+                                role = Role.Button
                                 selected = isSelected
-                                contentDescription = "${preset.name}. ${preset.summary}. ${if (isSelected) "Aktuell ausgewählt" else ""}"
+                                contentDescription = "${preset.name}. ${preset.summary}"
                             },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -459,6 +484,7 @@ private fun AddDataPassDialog(
     var name by remember { mutableStateOf("SpeedOn / Extra-Daten") }
     var gbInput by remember { mutableStateOf("5") }
     var includesRoaming by remember { mutableStateOf(true) }
+    var gbError by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -474,8 +500,17 @@ private fun AddDataPassDialog(
                 )
                 OutlinedTextField(
                     value = gbInput,
-                    onValueChange = { gbInput = it },
+                    onValueChange = {
+                        gbInput = it
+                        gbError = false
+                    },
                     label = { Text("Zusätzliche GB") },
+                    isError = gbError,
+                    supportingText = if (gbError) {
+                        { Text("Bitte eine Zahl größer als 0 eingeben.") }
+                    } else {
+                        null
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -494,6 +529,8 @@ private fun AddDataPassDialog(
                     val amount = DataFormatters.parseGermanDouble(gbInput) ?: 0.0
                     if (amount > 0.0) {
                         onConfirm(name, amount, includesRoaming)
+                    } else {
+                        gbError = true
                     }
                 }
             ) {

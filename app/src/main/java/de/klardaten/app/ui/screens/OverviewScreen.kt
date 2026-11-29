@@ -40,7 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -61,6 +64,7 @@ fun OverviewScreen(
     onRefresh: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onEnableDemoMode: () -> Unit,
+    onDisableDemoMode: () -> Unit,
     onCalibrateRemainingGb: (Double) -> Unit,
     onResetCalibration: () -> Unit,
     onOpenContractTab: () -> Unit,
@@ -70,6 +74,7 @@ fun OverviewScreen(
     val contract = state.contract
     val highContrast = state.settings.highContrastMode
     val periodText = DataFormatters.formatPeriodRange(state.period.startDate, state.period.endDateExclusive)
+    val daysRemainingText = DataFormatters.formatDaysRemaining(state.period.daysRemaining)
     var showCalibrateDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -77,6 +82,48 @@ fun OverviewScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Hinweis bei Erststart: Standardtarif (25 GB Vodafone) ist nur ein Platzhalter
+        if (!contract.isContractConfigured) {
+            item {
+                AccessibleCard(
+                    highContrastBorder = true,
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.semantics(mergeDescendants = true) {},
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Tarif noch nicht eingerichtet",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Text(
+                                text = "Die angezeigten 25 GB (Vodafone GigaMobil S, Abrechnung ab dem 1.) sind nur ein Platzhalter, bis du dein eigenes Datenvolumen und deinen Abrechnungstag einstellst.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        LargeActionButton(
+                            text = "Meinen Tarif jetzt einstellen",
+                            icon = Icons.Default.Settings,
+                            onClick = onOpenContractTab
+                        )
+                    }
+                }
+            }
+        }
+
         // Berechtigungs-Hinweis, falls noch kein Nutzungszugriff erteilt wurde
         if (!state.snapshot.hasUsagePermission && !state.snapshot.isDemoData) {
             item {
@@ -111,17 +158,47 @@ fun OverviewScreen(
             }
         }
 
-        // Demo-Modus Hinweis
+        // Demo-Modus Hinweis mit 1-Tipp-Beenden
         if (state.snapshot.isDemoData) {
             item {
-                AlertBanner(
-                    icon = Icons.Default.Info,
-                    title = "Demo-Modus aktiv",
-                    message = "Du siehst gerade Beispieldaten. In den Einstellungen kannst du jederzeit auf deine echten Gerätedaten umschalten.",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    borderColor = MaterialTheme.colorScheme.secondary
-                )
+                AccessibleCard(
+                    highContrastBorder = true,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Demo-Modus aktiv",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Text(
+                                text = "Du siehst gerade Beispieldaten (ca. 16 GB Beispielverbrauch) und nicht deinen echten Handy-Verbrauch. Du kannst den Demo-Modus direkt hier beenden.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        LargeActionButton(
+                            text = "Demo-Modus beenden (echte Daten zeigen)",
+                            icon = Icons.Default.CheckCircle,
+                            onClick = onDisableDemoMode
+                        )
+                    }
+                }
             }
         }
 
@@ -137,7 +214,7 @@ fun OverviewScreen(
                     WarningLevel.CRITICAL -> Triple(
                         Icons.Default.Error,
                         "Achtung: ${summary.usagePercent} % verbraucht",
-                        "Nur noch ${DataFormatters.formatBytesShort(summary.remainingBytes)} für ${state.period.daysRemaining} Tage übrig."
+                        "Nur noch ${DataFormatters.formatBytesShort(summary.remainingBytes)} für $daysRemainingText übrig."
                     )
                     WarningLevel.WARNING -> Triple(
                         Icons.Default.Warning,
@@ -186,22 +263,27 @@ fun OverviewScreen(
                 WarningLevel.WARNING -> MaterialTheme.colorScheme.tertiary
                 WarningLevel.CRITICAL, WarningLevel.EXCEEDED -> MaterialTheme.colorScheme.error
             }
+            val calibrationSpoken = if (summary.isCalibratedForCurrentCycle) {
+                " Mit Anbieter-App abgeglichen."
+            } else {
+                ""
+            }
             val spokenMain = if (summary.isUnlimited) {
                 "Mobile Daten im Tarif ${contract.provider.displayName} ${contract.tariffName}. " +
                     "Unbegrenztes Datenvolumen. Bisher ${DataFormatters.formatBytesSpoken(summary.totalUsedMobileBytes)} verbraucht. " +
-                    "Abrechnungszeitraum $periodText, noch ${state.period.daysRemaining} Tage übrig."
+                    "Abrechnungszeitraum $periodText, noch $daysRemainingText übrig.$calibrationSpoken"
             } else {
                 "Mobile Daten im Tarif ${contract.provider.displayName} ${contract.tariffName}. " +
                     "${DataFormatters.formatBytesSpoken(summary.totalUsedMobileBytes)} von " +
                     "${DataFormatters.formatBytesSpoken(summary.totalAvailableBytes)} verbraucht, " +
                     "das sind ${summary.usagePercent} Prozent. " +
                     "Noch ${DataFormatters.formatBytesSpoken(summary.remainingBytes)} übrig. " +
-                    "Das entspricht etwa ${DataFormatters.formatBytesSpoken(summary.dailyBudgetBytes)} pro Tag für die nächsten ${state.period.daysRemaining} Tage."
+                    "Das entspricht etwa ${DataFormatters.formatBytesSpoken(summary.dailyBudgetBytes)} pro Tag für die nächsten $daysRemainingText.$calibrationSpoken"
             }
 
             AccessibleCard(highContrastBorder = highContrast) {
                 Column(
-                    modifier = Modifier.semantics(mergeDescendants = true) {
+                    modifier = Modifier.clearAndSetSemantics {
                         contentDescription = spokenMain
                     },
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -277,7 +359,7 @@ fun OverviewScreen(
                     HorizontalDivider()
 
                     Text(
-                        text = "Zeitraum: $periodText · noch ${state.period.daysRemaining} Tage",
+                        text = "Zeitraum: $periodText · noch $daysRemainingText",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -363,7 +445,7 @@ fun OverviewScreen(
             }
             AccessibleCard(highContrastBorder = highContrast) {
                 Column(
-                    modifier = Modifier.semantics(mergeDescendants = true) {
+                    modifier = Modifier.clearAndSetSemantics {
                         contentDescription = roamingSpoken
                     },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,7 +497,7 @@ fun OverviewScreen(
             val wifiSpoken = "WLAN-Verbrauch in diesem Zeitraum: ${DataFormatters.formatBytesSpoken(summary.usedWifiBytes)}. WLAN wird nicht von deinem mobilen Datenvolumen abgezogen."
             AccessibleCard(highContrastBorder = highContrast) {
                 Column(
-                    modifier = Modifier.semantics(mergeDescendants = true) {
+                    modifier = Modifier.clearAndSetSemantics {
                         contentDescription = wifiSpoken
                     },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -572,7 +654,7 @@ private fun VolumeBreakdownRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
+            .clearAndSetSemantics {
                 contentDescription = spoken
             },
         horizontalArrangement = Arrangement.SpaceBetween,

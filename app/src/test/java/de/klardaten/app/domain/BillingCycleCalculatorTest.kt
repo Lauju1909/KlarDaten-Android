@@ -153,4 +153,143 @@ class BillingCycleCalculatorTest {
             assertTrue(TariffCatalog.forProvider(provider).isNotEmpty())
         }
     }
+
+    @Test
+    fun `usage at 99_6 percent does not prematurely trigger EXCEEDED`() {
+        val config = ContractConfig(
+            monthlyBaseGb = 1.0,
+            rolloverEnabled = false,
+            warnAtPercent1 = 80,
+            warnAtPercent2 = 95
+        )
+        // 1020 MB von 1024 MB = 99,61 % -> darf nicht auf 100 % / EXCEEDED springen
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = 1020 * BYTES_PER_MB,
+            hasUsagePermission = true
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 15), ZoneOffset.UTC)
+        val summary = BillingCycleCalculator.summarize(config, snapshot, period)
+
+        assertEquals(4 * BYTES_PER_MB, summary.remainingBytes)
+        assertEquals(99, summary.usagePercent)
+        assertEquals(WarningLevel.CRITICAL, summary.warningLevel)
+    }
+
+    @Test
+    fun `exact 100 percent usage triggers EXCEEDED`() {
+        val config = ContractConfig(
+            monthlyBaseGb = 10.0,
+            rolloverEnabled = false
+        )
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = 10 * BYTES_PER_GB,
+            hasUsagePermission = true
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 15), ZoneOffset.UTC)
+        val summary = BillingCycleCalculator.summarize(config, snapshot, period)
+
+        assertEquals(0L, summary.remainingBytes)
+        assertEquals(100, summary.usagePercent)
+        assertEquals(WarningLevel.EXCEEDED, summary.warningLevel)
+    }
+
+    @Test
+    fun `demo mode demonstrates rollover even in first tracked cycle`() {
+        val config = ContractConfig(
+            monthlyBaseGb = 25.0,
+            rolloverEnabled = true,
+            autoCalculateRollover = true,
+            trackingStartDateIso = "2026-11-15"
+        )
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = 10 * BYTES_PER_GB,
+            previousCycleMobileBytes = (19.5 * BYTES_PER_GB).toLong(),
+            isDemoData = true,
+            hasUsagePermission = false
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 20), ZoneOffset.UTC)
+        val summary = BillingCycleCalculator.summarize(config, snapshot, period)
+
+        assertEquals((5.5 * BYTES_PER_GB).toLong(), summary.rolloverBytes)
+        assertEquals(false, summary.rolloverPendingFirstMonth)
+    }
+
+    @Test
+    fun `manual rollover uses entered value directly`() {
+        val config = ContractConfig(
+            monthlyBaseGb = 10.0,
+            rolloverEnabled = true,
+            autoCalculateRollover = false,
+            manualRolloverGb = 15.0
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 15), ZoneOffset.UTC)
+        val rollover = BillingCycleCalculator.calculateRolloverBytes(config, 0L, period)
+        assertEquals(15 * BYTES_PER_GB, rollover)
+    }
+
+    @Test
+    fun `unlimited tariff tracks roaming limit without mobile warning`() {
+        val config = ContractConfig(
+            isUnlimited = true,
+            roamingLimitGb = 50.0,
+            warnOnRoaming = true
+        )
+        val snapshot = UsageSnapshot(
+            mobileDomesticBytes = 200 * BYTES_PER_GB,
+            roamingBytes = 25 * BYTES_PER_GB,
+            hasUsagePermission = true
+        )
+        val period = BillingCycleCalculator.currentPeriod(1, LocalDate.of(2026, 11, 15), ZoneOffset.UTC)
+        val summary = BillingCycleCalculator.summarize(config, snapshot, period)
+
+        assertEquals(WarningLevel.OK, summary.warningLevel)
+        assertEquals(50, summary.roamingPercent)
+        assertTrue(summary.roamingAlertActive)
+    }
+
+    @Test
+    fun `gbToBytes guards against NaN Infinity negative and overflow`() {
+        assertEquals(0L, BillingCycleCalculator.gbToBytes(Double.NaN))
+        assertEquals(0L, BillingCycleCalculator.gbToBytes(Double.POSITIVE_INFINITY))
+        assertEquals(0L, BillingCycleCalculator.gbToBytes(-5.0))
+        assertTrue(BillingCycleCalculator.gbToBytes(1e15) > 0L)
+    }
+
+    @Test
+    fun `data formatters handle German decimals singular plural days and invalid inputs`() {
+        assertEquals("1 Tag", DataFormatters.formatDaysRemaining(1))
+        assertEquals("5 Tage", DataFormatters.formatDaysRemaining(5))
+        assertEquals("25", DataFormatters.formatGbInput(25.0))
+        assertEquals("2,05", DataFormatters.formatGbInput(2.05))
+        assertEquals("0", DataFormatters.formatGbInput(Double.NaN))
+        assertEquals(2.05, DataFormatters.parseGermanDouble("2,05") ?: -1.0, 0.0001)
+        assertEquals(null, DataFormatters.parseGermanDouble("-3"))
+        assertEquals(null, DataFormatters.parseGermanDouble("abc"))
+    }
+
+    @Test
+    fun `encodePasses and decodePasses sanitize special characters and drop invalid entries`() {
+        val passes = listOf(DataPass("1", "Speed|On\r\nExtra", 3.5, true))
+        val encoded = ContractRepository.encodePasses(passes)
+        val decoded = ContractRepository.decodePasses(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("Speed On  Extra", decoded[0].name)
+        assertEquals(3.5, decoded[0].amountGb, 0.0001)
+
+        val invalidRaw = "bad_line\n2|Zero|0.0|true\n3|Neg|-2.0|false\n4|Valid|1.5|false"
+        val parsed = ContractRepository.decodePasses(invalidRaw)
+        assertEquals(1, parsed.size)
+        assertEquals("Valid", parsed[0].name)
+    }
+
+    @Test
+    fun `fresh ContractConfig defaults to unconfigured and applyPreset marks it configured`() {
+        val fresh = ContractConfig()
+        assertEquals(false, fresh.isContractConfigured)
+
+        val preset = TariffCatalog.presets.first { it.id == "tk_magenta_m" }
+        val configured = fresh.applyPreset(preset)
+        assertTrue(configured.isContractConfigured)
+        assertEquals(40.0, configured.monthlyBaseGb, 0.0001)
+    }
 }

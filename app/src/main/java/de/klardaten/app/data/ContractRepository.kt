@@ -44,6 +44,7 @@ class ContractRepository(private val context: Context) {
         val WARN_PERCENT_1 = intPreferencesKey("contract_warn_percent_1")
         val WARN_PERCENT_2 = intPreferencesKey("contract_warn_percent_2")
         val WARN_ON_ROAMING = booleanPreferencesKey("contract_warn_on_roaming")
+        val CONTRACT_CONFIGURED = booleanPreferencesKey("contract_configured")
 
         val HIGH_CONTRAST = booleanPreferencesKey("settings_high_contrast")
         val LARGE_TEXT = booleanPreferencesKey("settings_large_text")
@@ -62,16 +63,24 @@ class ContractRepository(private val context: Context) {
         val hasRoamingLimit = prefs[Keys.HAS_ROAMING_LIMIT] ?: false
         val roamingLimit = if (hasRoamingLimit) prefs[Keys.ROAMING_LIMIT_GB] else null
 
+        val warn1 = (prefs[Keys.WARN_PERCENT_1] ?: 80).coerceIn(10, 99)
+        val warn2 = (prefs[Keys.WARN_PERCENT_2] ?: 95).coerceIn(warn1, 100)
+
+        val isConfigured = prefs[Keys.CONTRACT_CONFIGURED]
+            ?: (prefs[Keys.MONTHLY_BASE_GB] != null ||
+                prefs[Keys.TARIFF_NAME] != null ||
+                prefs[Keys.PROVIDER] != null)
+
         ContractConfig(
             provider = provider,
             tariffName = prefs[Keys.TARIFF_NAME] ?: "GigaMobil S",
-            monthlyBaseGb = prefs[Keys.MONTHLY_BASE_GB] ?: 25.0,
+            monthlyBaseGb = (prefs[Keys.MONTHLY_BASE_GB] ?: 25.0).coerceAtLeast(0.0),
             isUnlimited = prefs[Keys.IS_UNLIMITED] ?: false,
             rolloverEnabled = prefs[Keys.ROLLOVER_ENABLED] ?: true,
-            rolloverMaxMultiplier = prefs[Keys.ROLLOVER_MULTIPLIER] ?: 1.0,
+            rolloverMaxMultiplier = (prefs[Keys.ROLLOVER_MULTIPLIER] ?: 1.0).coerceAtLeast(0.0),
             autoCalculateRollover = prefs[Keys.AUTO_ROLLOVER] ?: true,
-            manualRolloverGb = prefs[Keys.MANUAL_ROLLOVER_GB] ?: 0.0,
-            bonusGb = prefs[Keys.BONUS_GB] ?: 0.0,
+            manualRolloverGb = (prefs[Keys.MANUAL_ROLLOVER_GB] ?: 0.0).coerceAtLeast(0.0),
+            bonusGb = (prefs[Keys.BONUS_GB] ?: 0.0).coerceAtLeast(0.0),
             bonusLabel = prefs[Keys.BONUS_LABEL] ?: provider.defaultBonusLabel,
             dataPasses = decodePasses(prefs[Keys.DATA_PASSES]),
             billingDayOfMonth = (prefs[Keys.BILLING_DAY] ?: 1).coerceIn(1, 28),
@@ -79,10 +88,11 @@ class ContractRepository(private val context: Context) {
             calibrationOffsetBytes = prefs[Keys.CALIBRATION_OFFSET_BYTES] ?: 0L,
             calibrationCycleStartIso = prefs[Keys.CALIBRATION_CYCLE_START] ?: "",
             roamingIncluded = prefs[Keys.ROAMING_INCLUDED] ?: true,
-            roamingLimitGb = roamingLimit,
-            warnAtPercent1 = (prefs[Keys.WARN_PERCENT_1] ?: 80).coerceIn(10, 99),
-            warnAtPercent2 = (prefs[Keys.WARN_PERCENT_2] ?: 95).coerceIn(20, 100),
-            warnOnRoaming = prefs[Keys.WARN_ON_ROAMING] ?: true
+            roamingLimitGb = roamingLimit?.coerceAtLeast(0.0),
+            warnAtPercent1 = warn1,
+            warnAtPercent2 = warn2,
+            warnOnRoaming = prefs[Keys.WARN_ON_ROAMING] ?: true,
+            isContractConfigured = isConfigured
         )
     }
 
@@ -104,16 +114,18 @@ class ContractRepository(private val context: Context) {
     }
 
     suspend fun saveContract(config: ContractConfig) {
+        val safeWarn1 = config.warnAtPercent1.coerceIn(10, 99)
+        val safeWarn2 = config.warnAtPercent2.coerceIn(safeWarn1, 100)
         context.dataStore.edit { prefs ->
             prefs[Keys.PROVIDER] = config.provider.name
             prefs[Keys.TARIFF_NAME] = config.tariffName
-            prefs[Keys.MONTHLY_BASE_GB] = config.monthlyBaseGb
+            prefs[Keys.MONTHLY_BASE_GB] = config.monthlyBaseGb.coerceAtLeast(0.0)
             prefs[Keys.IS_UNLIMITED] = config.isUnlimited
             prefs[Keys.ROLLOVER_ENABLED] = config.rolloverEnabled
-            prefs[Keys.ROLLOVER_MULTIPLIER] = config.rolloverMaxMultiplier
+            prefs[Keys.ROLLOVER_MULTIPLIER] = config.rolloverMaxMultiplier.coerceAtLeast(0.0)
             prefs[Keys.AUTO_ROLLOVER] = config.autoCalculateRollover
-            prefs[Keys.MANUAL_ROLLOVER_GB] = config.manualRolloverGb
-            prefs[Keys.BONUS_GB] = config.bonusGb
+            prefs[Keys.MANUAL_ROLLOVER_GB] = config.manualRolloverGb.coerceAtLeast(0.0)
+            prefs[Keys.BONUS_GB] = config.bonusGb.coerceAtLeast(0.0)
             prefs[Keys.BONUS_LABEL] = config.bonusLabel
             prefs[Keys.DATA_PASSES] = encodePasses(config.dataPasses)
             prefs[Keys.BILLING_DAY] = config.billingDayOfMonth.coerceIn(1, 28)
@@ -125,14 +137,15 @@ class ContractRepository(private val context: Context) {
             prefs[Keys.ROAMING_INCLUDED] = config.roamingIncluded
             if (config.roamingLimitGb != null) {
                 prefs[Keys.HAS_ROAMING_LIMIT] = true
-                prefs[Keys.ROAMING_LIMIT_GB] = config.roamingLimitGb
+                prefs[Keys.ROAMING_LIMIT_GB] = config.roamingLimitGb.coerceAtLeast(0.0)
             } else {
                 prefs[Keys.HAS_ROAMING_LIMIT] = false
                 prefs.remove(Keys.ROAMING_LIMIT_GB)
             }
-            prefs[Keys.WARN_PERCENT_1] = config.warnAtPercent1
-            prefs[Keys.WARN_PERCENT_2] = config.warnAtPercent2
+            prefs[Keys.WARN_PERCENT_1] = safeWarn1
+            prefs[Keys.WARN_PERCENT_2] = safeWarn2
             prefs[Keys.WARN_ON_ROAMING] = config.warnOnRoaming
+            prefs[Keys.CONTRACT_CONFIGURED] = true
         }
     }
 
@@ -161,7 +174,11 @@ class ContractRepository(private val context: Context) {
     companion object {
         fun encodePasses(passes: List<DataPass>): String {
             return passes.joinToString(separator = "\n") { pass ->
-                val safeName = pass.name.replace("|", " ").replace("\n", " ").trim()
+                val safeName = pass.name
+                    .replace("|", " ")
+                    .replace("\r", " ")
+                    .replace("\n", " ")
+                    .trim()
                 "${pass.id}|$safeName|${pass.amountGb}|${pass.includesRoaming}"
             }
         }
@@ -171,7 +188,8 @@ class ContractRepository(private val context: Context) {
             return raw.lines().mapNotNull { line ->
                 val parts = line.split("|")
                 if (parts.size < 4) return@mapNotNull null
-                val amount = parts[2].toDoubleOrNull() ?: return@mapNotNull null
+                val amount = parts[2].toDoubleOrNull()?.takeIf { it > 0.0 && it.isFinite() }
+                    ?: return@mapNotNull null
                 DataPass(
                     id = parts[0],
                     name = parts[1],

@@ -19,7 +19,8 @@ object NotificationHelper {
     private const val NOTIFICATION_ID_ROAMING = 1002
 
     fun createChannel(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Datenverbrauch & Roaming-Warnungen",
@@ -30,22 +31,25 @@ object NotificationHelper {
         manager.createNotificationChannel(channel)
     }
 
-    fun showUsageAlert(context: Context, title: String, body: String) {
-        showNotification(context, NOTIFICATION_ID_USAGE, title, body)
+    fun showUsageAlert(context: Context, title: String, body: String): Boolean {
+        return showNotification(context, NOTIFICATION_ID_USAGE, title, body)
     }
 
-    fun showRoamingAlert(context: Context, title: String, body: String) {
-        showNotification(context, NOTIFICATION_ID_ROAMING, title, body)
+    fun showRoamingAlert(context: Context, title: String, body: String): Boolean {
+        return showNotification(context, NOTIFICATION_ID_ROAMING, title, body)
     }
 
-    private fun showNotification(context: Context, id: Int, title: String, body: String) {
+    private fun showNotification(context: Context, id: Int, title: String, body: String): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) return false
         }
+
+        val notificationManager = NotificationManagerCompat.from(context)
+        if (!notificationManager.areNotificationsEnabled()) return false
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -67,6 +71,11 @@ object NotificationHelper {
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(context).notify(id, notification)
+        return try {
+            notificationManager.notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }

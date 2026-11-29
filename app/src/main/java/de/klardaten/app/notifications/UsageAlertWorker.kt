@@ -20,50 +20,65 @@ class UsageAlertWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val repository = ContractRepository(applicationContext)
-        val settings = repository.settingsFlow.first()
-        if (!settings.notificationsEnabled) return Result.success()
+        return try {
+            val repository = ContractRepository(applicationContext)
+            val settings = repository.settingsFlow.first()
+            if (!settings.notificationsEnabled) return Result.success()
 
-        val contract = repository.contractFlow.first()
-        val currentPeriod = BillingCycleCalculator.currentPeriod(contract.billingDayOfMonth)
-        val previousPeriod = BillingCycleCalculator.previousPeriod(contract.billingDayOfMonth)
-        val reader = DataUsageReader(applicationContext)
-        val snapshot = reader.readUsage(currentPeriod, previousPeriod, settings.demoMode)
+            val contract = repository.contractFlow.first()
+            val currentPeriod = BillingCycleCalculator.currentPeriod(contract.billingDayOfMonth)
+            val previousPeriod = BillingCycleCalculator.previousPeriod(contract.billingDayOfMonth)
+            val reader = DataUsageReader(applicationContext)
+            val snapshot = reader.readUsage(currentPeriod, previousPeriod, settings.demoMode)
 
-        if (!snapshot.hasUsagePermission && !snapshot.isDemoData) {
-            return Result.success()
-        }
-
-        val summary = BillingCycleCalculator.summarize(contract, snapshot, currentPeriod)
-        val cycleId = currentPeriod.startDate.toString()
-
-        if (summary.warningLevel != WarningLevel.OK) {
-            val alertKey = "${cycleId}_${summary.warningLevel.name}"
-            if (repository.getLastAlertKey() != alertKey) {
-                val title = when (summary.warningLevel) {
-                    WarningLevel.EXCEEDED -> "Datenvolumen aufgebraucht"
-                    WarningLevel.CRITICAL -> "Achtung: ${summary.usagePercent} % Datenvolumen verbraucht"
-                    WarningLevel.WARNING -> "Hinweis: ${summary.usagePercent} % Datenvolumen verbraucht"
-                    WarningLevel.OK -> ""
-                }
-                val body = "Du hast ${DataFormatters.formatBytesShort(summary.totalUsedMobileBytes)} " +
-                    "von ${DataFormatters.formatBytesShort(summary.totalAvailableBytes)} verbraucht. " +
-                    "Noch ${DataFormatters.formatBytesShort(summary.remainingBytes)} übrig."
-                NotificationHelper.showUsageAlert(applicationContext, title, body)
-                repository.setLastAlertKey(alertKey)
+            if (!snapshot.hasUsagePermission && !snapshot.isDemoData) {
+                return Result.success()
             }
-        }
 
-        if (summary.roamingAlertActive && repository.getLastRoamingAlertCycle() != cycleId) {
-            NotificationHelper.showRoamingAlert(
-                context = applicationContext,
-                title = "Roaming-Datenverbrauch erkannt",
-                body = "Es wurden ${DataFormatters.formatBytesShort(summary.usedRoamingBytes)} im Roaming gemessen."
-            )
-            repository.setLastRoamingAlertCycle(cycleId)
-        }
+            val summary = BillingCycleCalculator.summarize(contract, snapshot, currentPeriod)
+            val cycleId = currentPeriod.startDate.toString()
 
-        return Result.success()
+            if (summary.warningLevel != WarningLevel.OK) {
+                val alertKey = "${cycleId}_${summary.warningLevel.name}"
+                if (repository.getLastAlertKey() != alertKey) {
+                    val title = when (summary.warningLevel) {
+                        WarningLevel.EXCEEDED -> "Datenvolumen aufgebraucht"
+                        WarningLevel.CRITICAL -> "Achtung: ${summary.usagePercent} % Datenvolumen verbraucht"
+                        WarningLevel.WARNING -> "Hinweis: ${summary.usagePercent} % Datenvolumen verbraucht"
+                        WarningLevel.OK -> ""
+                    }
+                    val remainingPart = if (summary.remainingBytes <= 0L) {
+                        "Dein Datenvolumen ist aufgebraucht."
+                    } else {
+                        "Noch ${DataFormatters.formatBytesShort(summary.remainingBytes)} übrig."
+                    }
+                    val body = "Du hast ${DataFormatters.formatBytesShort(summary.totalUsedMobileBytes)} " +
+                        "von ${DataFormatters.formatBytesShort(summary.totalAvailableBytes)} verbraucht. " +
+                        remainingPart
+                    val shown = NotificationHelper.showUsageAlert(applicationContext, title, body)
+                    if (shown) {
+                        repository.setLastAlertKey(alertKey)
+                    }
+                }
+            }
+
+            if (summary.roamingAlertActive && repository.getLastRoamingAlertCycle() != cycleId) {
+                val shown = NotificationHelper.showRoamingAlert(
+                    context = applicationContext,
+                    title = "Roaming-Datenverbrauch erkannt",
+                    body = "Es wurden ${DataFormatters.formatBytesShort(summary.usedRoamingBytes)} im Roaming gemessen."
+                )
+                if (shown) {
+                    repository.setLastRoamingAlertCycle(cycleId)
+                }
+            }
+
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
 
     companion object {

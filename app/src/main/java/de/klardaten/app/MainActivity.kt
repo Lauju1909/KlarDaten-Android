@@ -2,12 +2,14 @@ package de.klardaten.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
@@ -40,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.klardaten.app.ui.KlarDatenViewModel
 import de.klardaten.app.ui.screens.AppUsageScreen
@@ -64,14 +69,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
-                if (!granted) {
-                    viewModel.setStatusMessage("Benachrichtigungen wurden nicht erlaubt.")
+                if (granted) {
+                    viewModel.setStatusMessage("Benachrichtigungen wurden erlaubt.")
+                } else {
+                    viewModel.setStatusMessage(
+                        "Benachrichtigungen wurden nicht erlaubt. Du kannst sie in den Android-App-Einstellungen aktivieren."
+                    )
                 }
             }
 
@@ -82,15 +92,57 @@ class MainActivity : ComponentActivity() {
                 KlarDatenAppShell(
                     viewModel = viewModel,
                     onOpenUsageAccessSettings = {
-                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        openUsageAccessSettingsSafely()
                     },
                     onRequestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            val alreadyGranted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (alreadyGranted) {
+                                if (NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                                    viewModel.setStatusMessage("Benachrichtigungen sind bereits erlaubt.")
+                                } else {
+                                    openAppNotificationSettingsSafely()
+                                }
+                            } else {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        } else {
+                            if (NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                                viewModel.setStatusMessage("Benachrichtigungen sind bereits aktiviert.")
+                            } else {
+                                openAppNotificationSettingsSafely()
+                            }
                         }
                     }
                 )
             }
+        }
+    }
+
+    private fun openUsageAccessSettingsSafely() {
+        val opened = runCatching {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        }.isSuccess
+        if (!opened) {
+            val fallbackOpened = runCatching {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }.isSuccess
+            if (!fallbackOpened) {
+                viewModel.setStatusMessage("Android-Einstellungen konnten nicht geöffnet werden.")
+            }
+        }
+    }
+
+    private fun openAppNotificationSettingsSafely() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        val opened = runCatching { startActivity(intent) }.isSuccess
+        if (!opened) {
+            viewModel.setStatusMessage("Bitte aktiviere Benachrichtigungen in den Android-Einstellungen.")
         }
     }
 
@@ -155,7 +207,9 @@ private fun KlarDatenAppShell(
                             Text(
                                 text = destination.label,
                                 style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     )
@@ -176,6 +230,10 @@ private fun KlarDatenAppShell(
                     onEnableDemoMode = {
                         viewModel.updateSettings { it.copy(demoMode = true) }
                         viewModel.setStatusMessage("Demo-Modus mit Beispieldaten eingeschaltet.")
+                    },
+                    onDisableDemoMode = {
+                        viewModel.updateSettings { it.copy(demoMode = false) }
+                        viewModel.setStatusMessage("Demo-Modus beendet. Echte Gerätedaten werden geladen.")
                     },
                     onCalibrateRemainingGb = viewModel::calibrateRemainingGb,
                     onResetCalibration = viewModel::resetCalibration,

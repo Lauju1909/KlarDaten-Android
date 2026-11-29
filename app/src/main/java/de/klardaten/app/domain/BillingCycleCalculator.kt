@@ -98,7 +98,12 @@ object BillingCycleCalculator {
         )
     }
 
-    fun gbToBytes(gb: Double): Long = (gb.coerceAtLeast(0.0) * BYTES_PER_GB).toLong()
+    private const val MAX_GB_VALUE: Double = 1_000_000.0
+
+    fun gbToBytes(gb: Double): Long {
+        if (!gb.isFinite()) return 0L
+        return (gb.coerceIn(0.0, MAX_GB_VALUE) * BYTES_PER_GB).toLong()
+    }
 
     /**
      * Prüft, ob die automatische Daten-Mitnahme sich noch im allerersten Monat befindet.
@@ -118,20 +123,26 @@ object BillingCycleCalculator {
         config: ContractConfig,
         previousCycleMobileBytes: Long,
         currentPeriod: BillingPeriod,
-        hasRealData: Boolean = true
+        hasRealData: Boolean = true,
+        isDemoData: Boolean = false
     ): Long {
         if (!config.rolloverEnabled || config.isUnlimited) return 0L
         val baseBytes = gbToBytes(config.monthlyBaseGb)
-        val maxRollover = (baseBytes * config.rolloverMaxMultiplier.coerceAtLeast(0.0)).toLong()
+        val safeMultiplier = if (config.rolloverMaxMultiplier.isFinite()) {
+            config.rolloverMaxMultiplier.coerceIn(0.0, 10.0)
+        } else {
+            1.0
+        }
+        val maxRollover = (baseBytes * safeMultiplier).toLong()
         return if (config.autoCalculateRollover) {
-            if (!hasRealData || isFirstTrackedCycle(config, currentPeriod)) {
+            if (!hasRealData || (!isDemoData && isFirstTrackedCycle(config, currentPeriod))) {
                 0L
             } else {
                 val unusedPrevious = max(0L, baseBytes - previousCycleMobileBytes.coerceAtLeast(0L))
                 min(unusedPrevious, maxRollover)
             }
         } else {
-            min(gbToBytes(config.manualRolloverGb), maxRollover.coerceAtLeast(gbToBytes(config.manualRolloverGb)))
+            gbToBytes(config.manualRolloverGb)
         }
     }
 
@@ -145,27 +156,36 @@ object BillingCycleCalculator {
         val rolloverPendingFirstMonth = config.rolloverEnabled &&
             !config.isUnlimited &&
             config.autoCalculateRollover &&
+            !snapshot.isDemoData &&
             isFirstTrackedCycle(config, period)
         val rolloverBytes = calculateRolloverBytes(
             config = config,
             previousCycleMobileBytes = snapshot.previousCycleMobileBytes,
             currentPeriod = period,
-            hasRealData = hasRealData
+            hasRealData = hasRealData,
+            isDemoData = snapshot.isDemoData
         )
         val bonusBytes = if (config.isUnlimited) 0L else gbToBytes(config.bonusGb)
         val passesBytes = if (config.isUnlimited) 0L else config.dataPasses.sumOf { gbToBytes(it.amountGb) }
         val totalAvailable = baseBytes + rolloverBytes + bonusBytes + passesBytes
 
+        val usedDomestic = snapshot.mobileDomesticBytes.coerceAtLeast(0L)
+        val usedRoaming = snapshot.roamingBytes.coerceAtLeast(0L)
+        val usedWifi = snapshot.wifiBytes.coerceAtLeast(0L)
+
         val isCalibrated = config.calibrationCycleStartIso == period.startDate.toString() &&
             config.calibrationOffsetBytes != 0L
         val effectiveOffset = if (isCalibrated) config.calibrationOffsetBytes else 0L
-        val totalUsedMobile = (snapshot.totalMobileBytes.coerceAtLeast(0L) + effectiveOffset).coerceAtLeast(0L)
+        val totalUsedMobile = ((usedDomestic + usedRoaming) + effectiveOffset).coerceAtLeast(0L)
         val remaining = if (config.isUnlimited) 0L else max(0L, totalAvailable - totalUsedMobile)
 
         val usagePercent = if (config.isUnlimited || totalAvailable <= 0L) {
             0
         } else {
-            ((totalUsedMobile.toDouble() / totalAvailable.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
+            val rawPercent = ((totalUsedMobile.toDouble() / totalAvailable.toDouble()) * 100.0)
+                .roundToInt()
+                .coerceAtLeast(0)
+            if (totalUsedMobile < totalAvailable) rawPercent.coerceAtMost(99) else rawPercent.coerceAtLeast(100)
         }
 
         val dailyBudget = if (config.isUnlimited) {
@@ -177,7 +197,7 @@ object BillingCycleCalculator {
         val warningLevel = when {
             config.isUnlimited -> WarningLevel.OK
             totalAvailable <= 0L -> WarningLevel.OK
-            usagePercent >= 100 -> WarningLevel.EXCEEDED
+            totalUsedMobile >= totalAvailable -> WarningLevel.EXCEEDED
             usagePercent >= config.warnAtPercent2 -> WarningLevel.CRITICAL
             usagePercent >= config.warnAtPercent1 -> WarningLevel.WARNING
             else -> WarningLevel.OK
@@ -185,14 +205,14 @@ object BillingCycleCalculator {
 
         val roamingLimitBytes = config.roamingLimitGb?.let { gbToBytes(it) }
         val roamingPercent = if (roamingLimitBytes != null && roamingLimitBytes > 0L) {
-            ((snapshot.roamingBytes.toDouble() / roamingLimitBytes.toDouble()) * 100.0).roundToInt()
+            ((usedRoaming.toDouble() / roamingLimitBytes.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
         } else if (!config.isUnlimited && totalAvailable > 0L) {
-            ((snapshot.roamingBytes.toDouble() / totalAvailable.toDouble()) * 100.0).roundToInt()
+            ((usedRoaming.toDouble() / totalAvailable.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
         } else {
             0
         }
 
-        val roamingAlertActive = config.warnOnRoaming && snapshot.roamingBytes > 0L
+        val roamingAlertActive = config.warnOnRoaming && usedRoaming > 0L
 
         return VolumeSummary(
             baseBytes = baseBytes,
@@ -201,9 +221,9 @@ object BillingCycleCalculator {
             bonusBytes = bonusBytes,
             passesBytes = passesBytes,
             totalAvailableBytes = totalAvailable,
-            usedMobileDomesticBytes = snapshot.mobileDomesticBytes.coerceAtLeast(0L),
-            usedRoamingBytes = snapshot.roamingBytes.coerceAtLeast(0L),
-            usedWifiBytes = snapshot.wifiBytes.coerceAtLeast(0L),
+            usedMobileDomesticBytes = usedDomestic,
+            usedRoamingBytes = usedRoaming,
+            usedWifiBytes = usedWifi,
             totalUsedMobileBytes = totalUsedMobile,
             remainingBytes = remaining,
             usagePercent = usagePercent,

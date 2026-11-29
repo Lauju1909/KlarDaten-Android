@@ -14,6 +14,7 @@ import de.klardaten.app.model.DataPass
 import de.klardaten.app.model.TariffPreset
 import de.klardaten.app.model.UsageFilter
 import de.klardaten.app.model.UsageSnapshot
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,11 @@ class KlarDatenViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(KlarDatenUiState())
     val uiState: StateFlow<KlarDatenUiState> = _uiState.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var hasLoadedInitialConfig: Boolean = false
+    private var lastRefreshedBillingDay: Int? = null
+    private var lastRefreshedDemoMode: Boolean? = null
+
     init {
         viewModelScope.launch {
             repository.ensureTrackingStartDate(LocalDate.now().toString())
@@ -64,42 +70,64 @@ class KlarDatenViewModel(application: Application) : AndroidViewModel(applicatio
                         summary = BillingCycleCalculator.summarize(contract, current.snapshot, period)
                     )
                 }
-                refreshUsage(contract, settings)
+                val needsUsageReload = !hasLoadedInitialConfig ||
+                    lastRefreshedBillingDay != contract.billingDayOfMonth ||
+                    lastRefreshedDemoMode != settings.demoMode
+                hasLoadedInitialConfig = true
+                if (needsUsageReload) {
+                    scheduleRefresh(contract, settings)
+                }
             }
         }
     }
 
     fun refreshUsage() {
+        if (!hasLoadedInitialConfig) return
         val state = _uiState.value
-        viewModelScope.launch {
-            refreshUsage(state.contract, state.settings)
-        }
+        scheduleRefresh(state.contract, state.settings)
     }
 
-    private suspend fun refreshUsage(contract: ContractConfig, settings: AppSettings) {
-        _uiState.update { it.copy(isRefreshing = true) }
-        val currentPeriod = BillingCycleCalculator.currentPeriod(contract.billingDayOfMonth)
-        val previousPeriod = BillingCycleCalculator.previousPeriod(contract.billingDayOfMonth)
-        val snapshot = usageReader.readUsage(
-            currentPeriod = currentPeriod,
-            previousPeriod = previousPeriod,
-            demoMode = settings.demoMode
-        )
-        val summary = BillingCycleCalculator.summarize(contract, snapshot, currentPeriod)
-        _uiState.update {
-            it.copy(
-                period = currentPeriod,
-                snapshot = snapshot,
-                summary = summary,
-                isRefreshing = false
+    private fun scheduleRefresh(contract: ContractConfig, settings: AppSettings) {
+        lastRefreshedBillingDay = contract.billingDayOfMonth
+        lastRefreshedDemoMode = settings.demoMode
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            val currentPeriod = BillingCycleCalculator.currentPeriod(contract.billingDayOfMonth)
+            val previousPeriod = BillingCycleCalculator.previousPeriod(contract.billingDayOfMonth)
+            val snapshot = usageReader.readUsage(
+                currentPeriod = currentPeriod,
+                previousPeriod = previousPeriod,
+                demoMode = settings.demoMode
             )
+            _uiState.update { current ->
+                val latestPeriod = BillingCycleCalculator.currentPeriod(current.contract.billingDayOfMonth)
+                val summary = BillingCycleCalculator.summarize(current.contract, snapshot, latestPeriod)
+                current.copy(
+                    period = latestPeriod,
+                    snapshot = snapshot,
+                    summary = summary,
+                    isRefreshing = false
+                )
+            }
         }
     }
 
     fun updateContract(transform: (ContractConfig) -> ContractConfig) {
-        val updated = transform(_uiState.value.contract)
+        var updatedContract: ContractConfig? = null
+        _uiState.update { current ->
+            val updated = transform(current.contract).copy(isContractConfigured = true)
+            updatedContract = updated
+            val period = BillingCycleCalculator.currentPeriod(updated.billingDayOfMonth)
+            current.copy(
+                contract = updated,
+                period = period,
+                summary = BillingCycleCalculator.summarize(updated, current.snapshot, period)
+            )
+        }
+        val toSave = updatedContract ?: return
         viewModelScope.launch {
-            repository.saveContract(updated)
+            repository.saveContract(toSave)
         }
     }
 
@@ -159,9 +187,15 @@ class KlarDatenViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_uiState.value.settings)
+        var updatedSettings: AppSettings? = null
+        _uiState.update { current ->
+            val updated = transform(current.settings)
+            updatedSettings = updated
+            current.copy(settings = updated)
+        }
+        val toSave = updatedSettings ?: return
         viewModelScope.launch {
-            repository.saveSettings(updated)
+            repository.saveSettings(toSave)
         }
     }
 
